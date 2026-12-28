@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ドラフト会議ツール</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--tx:#1f2328;--mut:#6b7280;--bd:#dcd9d0;--ac:#c2410c;--acbg:#fff1e8;--ok:#15803d;--okbg:#e6f6ec;--wa:#b45309;--wabg:#fef3c7}
+@media (prefers-color-scheme:dark){:root{--bg:#17181a;--card:#222427;--tx:#ececec;--mut:#9ca3af;--bd:#3a3d42;--ac:#fb923c;--acbg:#3a2616;--ok:#4ade80;--okbg:#14301f;--wa:#fbbf24;--wabg:#3a2d10;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.5}
+.w{max-width:960px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:0}h2{font-size:15px;margin:0 0 8px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.chip{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;background:var(--acbg);color:var(--ac);font-weight:600}
+.chip.ok{background:var(--okbg);color:var(--ok)}.chip.wa{background:var(--wabg);color:var(--wa)}.chip.mu{background:var(--bd);color:var(--mut)}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:12px}
+.teams{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
+.team{border:1px solid var(--bd);border-radius:10px;padding:10px;background:var(--bg)}
+.team.me{border-color:var(--ac);box-shadow:0 0 0 1px var(--ac)}
+.roster{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}
+.roster li{display:flex;align-items:center;gap:6px;font-size:13px}
+.roster img{width:26px;height:26px;border-radius:50%;object-fit:cover}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
+.pl{border:2px solid var(--bd);border-radius:10px;overflow:hidden;background:var(--card);text-align:center;position:relative;font-size:13px}
+.pl.sel{border-color:var(--ac);background:var(--acbg)}.pl.click{cursor:pointer}
+.pl img{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:var(--bd)}
+.pl div{padding:5px 4px;word-break:break-all}
+.pl .x{position:absolute;top:4px;right:4px;padding:0 7px;border-radius:99px}
+button{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:7px 14px;border-radius:8px;cursor:pointer}
+button.pri{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+button:disabled{opacity:.45;cursor:not-allowed}
+input[type=text]{font:inherit;padding:7px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);min-width:0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.note{color:var(--mut);font-size:13px}
+.cf{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border:1px solid var(--wa);background:var(--wabg);border-radius:8px;margin-bottom:8px}
+#ov{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;z-index:50;color:#fff;text-align:center}
+#ov.on{display:flex}
+.coin{width:130px;height:130px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#fde68a,#d97706);display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700;color:#451a03;margin:0 auto 16px;animation:fl .5s linear infinite}
+.coin.stop{animation:none}
+@keyframes fl{to{transform:rotateY(360deg)}}
+#prev{max-width:100px;max-height:100px;border-radius:8px}
+.link{word-break:break-all;font-size:13px;background:var(--bg);padding:6px 8px;border-radius:6px}
+</style>
+</head>
+<body>
+<div class="w">
+ <div class="top"><h1>🎯 ドラフト会議</h1><div><span id="role" class="chip mu"></span> <span id="phase" class="chip" style="display:none"></span> <button id="mute" style="padding:2px 10px" title="効果音のON/OFF"></button></div></div>
+ <div id="app"></div>
+</div>
+<div id="ov"><div><div id="coin" class="coin">🪙</div><div id="ovt" style="font-size:22px;font-weight:700"></div><div id="ovs" style="margin-top:6px"></div></div></div>
+
+<script>
+const KEYS=['A','B','C'];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const PH={setup:'準備中',picking:'指名受付中',revealed:'指名公開',done:'ドラフト終了'};
+const rnd=n=>Math.random().toString(36).slice(2,2+n);
+const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}},del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
+const mkState=()=>({phase:'setup',round:1,attempt:1,turn:0,snake:false,order:null,active:[],noms:{},conflicts:[],repick:[],drafted:{},history:[],toss:null,teams:{},waiting:[],players:{}});
+const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const curOrder=s=>{const o=s.order||[];return s.snake&&s.round%2===0?o.slice().reverse():o};
+const curKey=s=>s.active[s.turn];
+
+let hostMode=false,peer=null,conns={},H=null,V=null,sel=null,seenToss,room=null,pendingImg=null,conn=null,msgBox='',joinName='';
+
+/* ===== 共通ビュー ===== */
+function pubView(key){
+ const teams={};
+ for(const k in H.teams)teams[k]={name:H.teams[k].name,online:H.teams[k].online};
+ return Object.assign({},H,{teams,waiting:H.waiting.map(w=>({wid:w.wid,name:w.name,online:w.online})),me:key||null});
+}
+/* ===== 効果音（Web Audio・ファイル不要） ===== */
+let AC=null,mute=ls.get('draft_mute')==='1';
+function ac(){if(!AC){try{AC=new(window.AudioContext||window.webkitAudioContext)()}catch(e){}}if(AC&&AC.state==='suspended')AC.resume();return AC}
+function tone(f,t0,d,ty,v){const a=ac();if(!a||mute)return;const o=a.createOscillator(),g=a.createGain(),t=a.currentTime+t0;
+ o.type=ty||'sine';o.frequency.value=f;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v||.18,t+.01);g.gain.exponentialRampToValueAtTime(.0001,t+d);
+ o.connect(g);g.connect(a.destination);o.start(t);o.stop(t+d+.05)}
+const seq=(fs,gap,d,ty,v)=>fs.forEach((f,i)=>tone(f,i*gap,d,ty,v));
+const SE={
+ turn(){seq([880,1320],.15,.3,'sine',.2)},
+ pick(){seq([520,780],.08,.18,'triangle',.2)},
+ reveal(){seq([523,659,784],.09,.25,'square',.09)},
+ conflict(){seq([220,196],.2,.4,'sawtooth',.1)},
+ start(){seq([392,523,659,784],.11,.3,'triangle',.2)},
+ tick(){tone(1000,0,.05,'square',.06)},
+ win(){seq([523,659,784,1047],.12,.4,'triangle',.22)},
+ end(){seq([523,659,784,1047,784,1047,1319],.14,.45,'triangle',.22)}
+};
+function seChange(p,v){
+ const c=v.phase==='picking'?curKey(v):null;
+ if(v.phase==='picking'&&p.phase==='setup')SE.start();
+ if(v.phase==='picking'&&p.phase==='picking'&&Object.keys(v.noms).length>Object.keys(p.noms).length)SE.pick();
+ if(v.phase==='picking'&&v.me&&c===v.me&&(p.phase!=='picking'||curKey(p)!==c||p.round!==v.round||p.attempt!==v.attempt))setTimeout(SE.turn,v.phase==='picking'&&p.phase==='setup'?500:150);
+ if(v.phase==='revealed'&&p.phase!=='revealed')v.conflicts.length?SE.conflict():SE.reveal();
+ if(v.phase==='done'&&p.phase!=='done')SE.end();
+}
+function muteBtn(){$('#mute').textContent=mute?'🔇 SE OFF':'🔊 SE ON'}
+$('#mute').onclick=()=>{mute=!mute;ls.set('draft_mute',mute?'1':'0');muteBtn();if(!mute)SE.pick()};
+muteBtn();
+document.addEventListener('click',()=>ac(),{once:true});
+
+function setV(v){
+ const p=V;V=v;if(p)seChange(p,v);
+ const t=v.toss;
+ if(seenToss===undefined)seenToss=t?t.ts:0;else if(t&&t.ts!==seenToss){seenToss=t.ts;anim(t)}
+ render();
+}
+const tn=k=>'チーム'+k+(V.teams[k]&&V.teams[k].name?'（'+V.teams[k].name+'）':'');
+
+/* ===== 運営(ホスト)側 ===== */
+function commit(){
+ ls.set('draft_host',JSON.stringify({room,H}));
+ for(const t in conns){const c=conns[t];if(c&&c.open)c.send({t:'s',s:pubView(teamOf(t))})}
+ setV(pubView(null));
+}
+function startHost(saved){
+ hostMode=true;room=saved?saved.room:'draft-'+rnd(6);H=saved&&saved.H.waiting!==undefined?saved.H:mkState();
+ for(const k in H.teams)H.teams[k].online=false;
+ H.waiting.forEach(w=>w.online=false);
+ let tries=0;
+ const open=()=>{
+  peer=new Peer(room);
+  peer.on('open',()=>{commit()});
+  peer.on('connection',c=>{c.on('data',m=>handle(c,m));c.on('close',()=>{const tk=c.token;if(!tk||conns[tk]!==c)return;const k=teamOf(tk);if(k)H.teams[k].online=false;else{const w=H.waiting.find(x=>x.token===tk);if(w)w.online=false}commit()})});
+  peer.on('error',e=>{if(e.type==='unavailable-id'&&tries++<6){peer.destroy();setTimeout(open,2000)}else $('#app').insertAdjacentHTML('afterbegin','<div class="card note">接続エラー：'+esc(e.type)+'</div>')});
+ };
+ open();render();
+}
+const teamOf=tk=>KEYS.find(k=>H.teams[k]&&H.teams[k].token===tk)||null;
+function handle(c,m){
+ if(m.t==='join'){
+  const tk=String(m.token||'');if(!tk)return;
+  if(!teamOf(tk)&&!H.waiting.some(x=>x.token===tk)&&H.waiting.length>=10){c.send({t:'err',m:'待機人数が上限です'});setTimeout(()=>c.close(),300);return}
+  c.token=tk;
+  if(conns[tk]&&conns[tk]!==c&&conns[tk].open){const o=conns[tk];conns[tk]=null;o.close()}
+  conns[tk]=c;
+  const nm=String(m.name||'').slice(0,20)||'リーダー',k=teamOf(tk);
+  if(k){H.teams[k].name=nm;H.teams[k].online=true}
+  else{const w=H.waiting.find(x=>x.token===tk);if(w){w.name=nm;w.online=true}else H.waiting.push({wid:rnd(5),token:tk,name:nm,online:true})}
+  commit();
+ }else if(m.t==='pick'&&c.token){
+  const k=teamOf(c.token);if(k&&hostAct.pick(k,m.pid))commit();
+ }
+}
+const joined=()=>KEYS.filter(k=>H.teams[k]);
+const left=()=>Object.values(H.players).filter(p=>!H.drafted[p.id]).length;
+function advance(){
+ H.turn++;
+ if(H.turn<H.active.length)return;
+ const g={};for(const k of H.active)if(H.noms[k])(g[H.noms[k]]=g[H.noms[k]]||[]).push(k);
+ H.conflicts=[];H.repick=[];
+ for(const p in g){if(g[p].length===1){H.drafted[p]=g[p][0];H.history.push({round:H.round,key:g[p][0],pid:p})}else H.conflicts.push({pid:p,keys:g[p],done:false})}
+ H.phase='revealed';
+}
+const hostAct={
+ lottery(){H.order=shuffle(joined());H.toss={type:'order',order:H.order,ts:Date.now()}},
+ snake(){H.snake=!H.snake},
+ start(){
+  const j=joined();
+  if(!H.order||H.order.length!==j.length||!j.every(k=>H.order.includes(k)))hostAct.lottery();
+  Object.assign(H,{phase:'picking',round:1,attempt:1,turn:0,drafted:{},history:[],noms:{},conflicts:[],repick:[],active:curOrder(Object.assign({},H,{round:1}))});
+ },
+ pick(k,pid){
+  if(H.phase!=='picking'||curKey(H)!==k||!H.players[pid]||H.drafted[pid])return false;
+  H.noms[k]=pid;advance();return true;
+ },
+ skip(){if(H.phase==='picking')advance()},
+ toss(i){
+  const c=H.conflicts[i],w=c.keys[Math.floor(Math.random()*c.keys.length)];
+  c.done=true;c.winner=w;H.drafted[c.pid]=w;H.history.push({round:H.round,key:w,pid:c.pid,toss:true});
+  H.repick=H.repick.concat(c.keys.filter(k=>k!==w));
+  H.toss={type:'coin',pid:c.pid,keys:c.keys,winner:w,ts:Date.now()};
+ },
+ next(){
+  if(!left()){H.phase='done';return}
+  H.phase='picking';H.turn=0;H.noms={};H.conflicts=[];
+  if(H.repick.length){H.attempt++;H.active=curOrder(H).filter(k=>H.repick.includes(k))}
+  else{H.round++;H.attempt=1;H.active=curOrder(H)}
+  H.repick=[];
+ },
+ finish(){H.phase='done'},
+ reset(){const t=H.teams,p=H.players;H=mkState();H.teams=t;H.players=p},
+ assign(wid,k){const i=H.waiting.findIndex(x=>x.wid===wid);if(i<0||H.teams[k])return;const w=H.waiting.splice(i,1)[0];H.teams[k]={name:w.name,token:w.token,online:w.online};H.order=null},
+ release(k){const t=H.teams[k];if(!t)return;H.waiting.push({wid:rnd(5),token:t.token,name:t.name,online:t.online});delete H.teams[k];H.order=null},
+ kick(wid){const i=H.waiting.findIndex(x=>x.wid===wid);if(i<0)return;const w=H.waiting.splice(i,1)[0],c=conns[w.token];delete conns[w.token];if(c&&c.open)c.close()},
+ delp(id){delete H.players[id]}
+};
+
+/* ===== リーダー側 ===== */
+function startClient(name){
+ joinName=name;ls.set('draft_name',name);
+ let token=ls.get('draft_token');if(!token){token=rnd(12);ls.set('draft_token',token)}
+ $('#app').innerHTML='<div class="card note">運営に接続しています…</div>';
+ const go=()=>{
+  if(peer)try{peer.destroy()}catch(e){}
+  peer=new Peer();
+  peer.on('open',()=>{
+   conn=peer.connect(room,{reliable:true});
+   conn.on('open',()=>conn.send({t:'join',name,token}));
+   conn.on('data',m=>{if(m.t==='s')setV(m.s);else if(m.t==='err')$('#app').innerHTML='<div class="card">'+esc(m.m)+'</div>'});
+   conn.on('close',()=>{V=null;$('#app').innerHTML='<div class="card note">接続が切れました。再接続中…</div>';setTimeout(go,2500)});
+  });
+  peer.on('error',e=>{
+   $('#app').innerHTML='<div class="card note">'+(e.type==='peer-unavailable'?'運営がまだ開始していないか、ルームが見つかりません。再試行します…':'接続エラー：'+esc(e.type)+'。再試行します…')+'</div>';
+   setTimeout(go,3000);
+  });
+ };
+ go();
+}
+
+/* ===== 描画 ===== */
+function landing(){
+ const q=new URLSearchParams(location.search).get('room');
+ if(q){room=q;
+  $('#role').textContent='リーダー用';
+  $('#app').innerHTML=`<div class="card"><h2>リーダーとして参加</h2><div class="row"><input type="text" id="nm" placeholder="あなたの名前" maxlength="20" value="${esc(ls.get('draft_name')||'')}"><button class="pri" id="go">接続</button></div></div>`;
+  $('#go').onclick=()=>{const n=$('#nm').value.trim();if(n)startClient(n);else $('#nm').focus()};
+ }else{
+  $('#role').textContent='運営用';
+  const sv=ls.get('draft_host');
+  $('#app').innerHTML=`<div class="card"><h2>運営として開始</h2><div class="row"><button class="pri" id="new">新しいドラフトを開始</button>${sv?'<button id="cont">前回の続きから</button>':''}</div><p class="note">この画面が親機になります。ドラフト中は閉じないでください。</p></div>`;
+  $('#new').onclick=()=>{ls.del('draft_host');startHost(null)};
+  if(sv)$('#cont').onclick=()=>startHost(JSON.parse(sv));
+ }
+}
+
+function render(){
+ if(!V)return;
+ const s=V,mk=s.me,isOp=hostMode,d=s.drafted;
+ const ph=$('#phase');ph.style.display='';ph.textContent=(s.phase==='setup'?'':s.round+'巡目'+(s.attempt>1?'（再指名）':'')+' / ')+PH[s.phase];
+ $('#role').className='chip '+(isOp?'':'ok');$('#role').textContent=isOp?'運営':mk?tn(mk)+' リーダー':'割り当て待ち';
+ let h='';
+ if(isOp){
+  const link=location.origin+location.pathname+'?room='+room;
+  h+=`<div class="card"><h2>リーダー招待リンク</h2><div class="link">${esc(link)}</div><div class="row" style="margin-top:6px"><button data-act="copy" data-v="${esc(link)}">リンクをコピー</button><span class="note">3人に送ってください</span></div></div>`;
+  h+=`<div class="card"><h2>選手を登録</h2><div class="row"><input type="file" id="file" accept="image/*"><img id="prev" alt="" style="display:none"><input type="text" id="pname" placeholder="選手名" maxlength="30"><button class="pri" data-act="addp">登録</button></div><div class="note" id="msg">${esc(msgBox)}</div></div>`;
+ }
+ h+='<div class="card"><h2>チーム</h2><div class="teams">';
+ for(const k of KEYS){
+  const t=s.teams[k];
+  const ros=s.history.filter(x=>x.key===k).map(x=>s.players[x.pid]).filter(Boolean);
+  let st='';
+  if(s.phase==='picking'&&curKey(s)===k)st='<span class="chip wa">指名中…</span>';
+  h+=`<div class="team ${mk===k?'me':''}"><div class="row" style="justify-content:space-between"><b>チーム${k}</b>${st}</div>
+  <div class="note">${t?(t.online?'🟢 ':'⚪ ')+esc(t.name)+'（リーダー）':'リーダー未割り当て'}</div>${isOp&&t?`<button data-act="release" data-k="${k}">割り当て解除</button>`:''}
+  <ul class="roster">${ros.map(p=>`<li><img src="${esc(p.img)}" alt="">${esc(p.name)}</li>`).join('')||'<li class="note">まだ指名なし</li>'}</ul></div>`;
+ }
+ h+='</div></div>';
+ const jn=KEYS.filter(k=>s.teams[k]).length,np=Object.keys(s.players).length;
+ const cur=s.phase==='picking'?curKey(s):null;
+ if(s.waiting.length||isOp){
+  h+=`<div class="card"><h2>接続中のリーダー（担当チーム未割り当て）</h2>`;
+  if(!s.waiting.length)h+='<div class="note">待機中の人はいません。招待リンクから参加すると、ここに表示されます。</div>';
+  for(const w of s.waiting){
+   h+=`<div class="row" style="margin-bottom:6px"><span>${w.online?'🟢':'⚪'} <b>${esc(w.name)}</b></span>`;
+   if(isOp){h+=KEYS.map(k=>`<button data-act="assign" data-w="${esc(w.wid)}" data-k="${k}" ${s.teams[k]?'disabled':''}>チーム${k}にする</button>`).join('')+`<button data-act="kick" data-w="${esc(w.wid)}">退出</button>`}
+   else h+='<span class="note">運営の割り当て待ち</span>';
+   h+='</div>';
+  }
+  h+='</div>';
+ }
+ if(s.phase==='setup'){
+  h+=`<div class="card"><h2>準備</h2><div class="note">接続済み：${jn}/3、選手：${np}人</div>`;
+  if(s.order)h+=`<div style="margin-top:6px">指名順：${s.order.map((k,i)=>`<span class="chip">${i+1}. ${esc(tn(k))}</span>`).join(' ')}</div>`;
+  h+=isOp?`<div class="row" style="margin-top:8px"><button data-act="lottery" ${jn>=2?'':'disabled'}>🪙 コイントスで指名順を決める</button><button data-act="snake">往復指名：${s.snake?'ON':'OFF'}</button><button class="pri" data-act="start" ${jn>=2&&np>=jn?'':'disabled'}>ドラフト開始</button></div><div class="note">往復指名ON：偶数巡目は逆順になります。順番を決めずに開始すると自動で抽選します。</div>`:'<div class="note">運営の開始を待っています。</div>';
+  h+='</div>';
+ }
+ if(s.phase==='picking'){
+  h+=`<div class="card"><h2>${s.round}巡目${s.attempt>1?'（再指名）':''}</h2><div class="row">${s.active.map((k,i)=>`<span class="chip ${i===s.turn?'':i<s.turn?'ok':'mu'}">${i+1}. ${esc(tn(k))}${i<s.turn&&s.noms[k]&&s.players[s.noms[k]]?'：'+esc(s.players[s.noms[k]].name):''}</span>`).join('')}</div>`;
+  h+=`<p style="font-size:17px;margin:10px 0 4px">${mk&&mk===cur?'🎯 <b>あなたの番です。</b>選手を選んで指名してください。':'指名中：<b>'+esc(tn(cur))+'</b>'}</p><div class="note">先に指名されたチームと同じ選手も指名できます。かぶった場合は巡目の最後にコイントスで決めます。</div>`;
+  if(isOp)h+=`<div class="note">${s.teams[cur]&&!s.teams[cur].online?'⚠️ このリーダーは切断中です。':''}運営は代理指名やスキップもできます。</div><div style="margin-top:6px"><button data-act="skip">この順番をスキップ</button></div>`;
+  h+='</div>';
+ }
+ if(s.phase==='revealed'){
+  h+=`<div class="card"><h2>${s.round}巡目${s.attempt>1?'（再指名）':''}：指名結果</h2><div class="grid">`;
+  for(const k of s.active){const p=s.players[s.noms[k]];if(p)h+=`<div class="pl"><img src="${esc(p.img)}" alt=""><div><b>${esc(p.name)}</b><br><span class="note">← ${esc(tn(k))}</span></div></div>`}
+  h+='</div>';
+  s.conflicts.forEach((c,i)=>{const p=s.players[c.pid]||{name:'?'};
+   h+=`<div class="cf" style="margin-top:10px"><div>⚠️ <b>${esc(p.name)}</b> が重複：${c.keys.map(k=>esc(tn(k))).join(' vs ')}${c.done?`<br>→ <b>${esc(tn(c.winner))}</b> が獲得（コイントス）`:''}</div>${!c.done?(isOp?`<button class="pri" data-act="toss" data-i="${i}">🪙 コイントス</button>`:'<span class="chip wa">運営のコイントス待ち</span>'):''}</div>`});
+  if(!s.conflicts.length)h+='<p class="note">重複なし。全員確定しました。</p>';
+  if(isOp)h+=`<div style="margin-top:8px"><button class="pri" data-act="next" ${s.conflicts.every(c=>c.done)?'':'disabled'}>次へ進む</button></div>`;
+  h+='</div>';
+ }
+ if(s.phase==='done')h+='<div class="card"><h2>🎉 ドラフト終了</h2><div class="note">上のチーム欄が最終結果です。</div></div>';
+ if(isOp&&s.phase!=='setup')h+=`<div class="row" style="margin-bottom:12px">${s.phase!=='done'?'<button data-act="finish">ドラフトを終了</button>':''}<button data-act="reset">最初からやり直す</button></div>`;
+ const canPick=s.phase==='picking'&&(isOp||mk===cur);
+ const av=Object.values(s.players).filter(p=>!d[p.id]).sort((a,b)=>a.t-b.t);
+ h+=`<div class="card"><h2>選手プール（残り${av.length}人）</h2><div class="grid">`;
+ h+=av.map(p=>`<div class="pl ${canPick?'click':''} ${sel===p.id&&canPick?'sel':''}" ${canPick?`data-act="sel" data-id="${esc(p.id)}"`:''}><img src="${esc(p.img)}" alt=""><div>${esc(p.name)}${s.phase==='picking'?s.active.filter(k=>s.noms[k]===p.id).map(k=>`<br><span class="chip wa">${k}指名</span>`).join(''):''}</div>${isOp&&s.phase==='setup'?`<button class="x" data-act="delp" data-id="${esc(p.id)}">×</button>`:''}</div>`).join('')||'<span class="note">選手がいません</span>';
+ h+='</div>';
+ if(canPick)h+=`<div style="margin-top:10px"><button class="pri" data-act="pick" ${sel&&s.players[sel]&&!d[sel]?'':'disabled'}>${sel&&s.players[sel]?esc(s.players[sel].name)+(isOp&&mk!==cur?' を代理で指名する':' を指名する'):'選手を選んでください'}</button></div>`;
+ h+='</div>';
+ // 登録フォームの入力を壊さないよう、運営の入力欄は保持して差し替える
+ const keep=isOp&&$('#pname')?$('#pname').value:'';
+ $('#app').innerHTML=h;
+ if(isOp&&$('#pname')){$('#pname').value=keep;if(pendingImg){const p=$('#prev');p.src=pendingImg;p.style.display=''}
+  $('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{pendingImg=await shrink(f);const p=$('#prev');p.src=pendingImg;p.style.display=''}catch(x){msgBox='画像を読み込めませんでした';$('#msg').textContent=msgBox}}}
+}
+
+async function shrink(f){
+ const bmp=await createImageBitmap(f),sc=Math.min(1,220/Math.max(bmp.width,bmp.height));
+ const c=document.createElement('canvas');c.width=Math.round(bmp.width*sc);c.height=Math.round(bmp.height*sc);
+ c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+ return c.toDataURL('image/jpeg',.78);
+}
+
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-act]');if(!b)return;
+ const a=b.dataset.act;
+ if(a==='sel'){sel=b.dataset.id;render();return}
+ if(a==='pick'){if(hostMode){if(hostAct.pick(curKey(H),sel)){sel=null;commit()}}else if(conn&&conn.open){conn.send({t:'pick',pid:sel});sel=null}return}
+ if(a==='copy'){navigator.clipboard&&navigator.clipboard.writeText(b.dataset.v);b.textContent='コピーしました';return}
+ if(!hostMode)return;
+ if(a==='addp'){
+  const n=$('#pname').value.trim();
+  if(!n||!pendingImg){msgBox='画像と名前の両方を入力してください';$('#msg').textContent=msgBox;return}
+  const id='p'+Date.now().toString(36)+rnd(3);H.players[id]={id,name:n,img:pendingImg,t:Date.now()};
+  pendingImg=null;msgBox='「'+n+'」を登録しました';commit();return;
+ }
+ if(a==='reset'&&b.dataset.c!=='1'){b.dataset.c='1';b.textContent='本当にやり直す？もう一度押すと実行';return}
+ if(a==='release')hostAct.release(b.dataset.k);
+ else if(a==='delp')hostAct.delp(b.dataset.id);
+ else if(a==='toss')hostAct.toss(+b.dataset.i);
+ else if(a==='assign')hostAct.assign(b.dataset.w,b.dataset.k);
+ else if(a==='kick')hostAct.kick(b.dataset.w);
+ else if(hostAct[a])hostAct[a]();
+ else return;
+ commit();
+});
+
+function anim(t){
+ const ov=$('#ov'),coin=$('#coin');let i=0;const c=t.type==='coin',pool=c?t.keys:KEYS;
+ $('#ovt').textContent=c?(V.players[t.pid]?V.players[t.pid].name:'')+' の交渉権':'指名順を抽選中…';$('#ovs').textContent='';
+ coin.classList.remove('stop');ov.classList.add('on');
+ const iv=setInterval(()=>{coin.textContent=pool[i++%pool.length];SE.tick()},140);
+ setTimeout(()=>{clearInterval(iv);coin.classList.add('stop');SE.win();
+  if(c){coin.textContent=t.winner;$('#ovt').textContent=tn(t.winner)+' が獲得！';$('#ovs').textContent=t.keys.filter(k=>k!==t.winner).map(tn).join('・')+' は再指名'}
+  else{coin.textContent=t.order[0];$('#ovt').textContent='指名順が決まりました';$('#ovs').textContent=t.order.map((k,j)=>(j+1)+'. '+tn(k)).join('　')}
+  setTimeout(()=>ov.classList.remove('on'),2800)},1800);
+}
+landing();
+</script>
+</body>
+</html>
